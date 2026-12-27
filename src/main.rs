@@ -17,7 +17,7 @@ use anyhow::{Context, Result, bail};
 use decide::ModState;
 use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 
-const HELP: &str = "HDR Pilot: HDR automático para jogos da Steam
+const HELP: &str = "HDR Pilot: liga o HDR do Windows ao abrir jogos da Steam
 
   hdr-pilot                    abre a janela
   hdr-pilot game <appid>       abre a janela em um jogo

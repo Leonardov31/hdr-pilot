@@ -257,9 +257,13 @@ impl Component for Ui {
                 }
             }
             Message::StartTray => {
-                self.busy = Some("Ativando o HDR automático");
+                self.busy = Some("Ativando");
                 _ = context.spawn_background(|_| {
-                    Message::Done(tray::start().map(|_| "HDR automático ativado.".into()).map_err(|e| format!("{e:#}")))
+                    Message::Done(
+                        tray::start()
+                            .map(|_| "O HDR vai ligar quando você abrir um jogo que use HDR.".into())
+                            .map_err(|e| format!("{e:#}")),
+                    )
                 });
             }
             Message::Startup(on) => {
@@ -601,7 +605,7 @@ impl Ui {
                 .on_click(context.message(Message::StartTray))
                 .into()
         };
-        card("\u{E706}", "HDR automático", &description, vec![trailing])
+        card("\u{E706}", "Ligar o HDR ao jogar", &description, vec![trailing])
     }
 
     fn games_page(&self, context: &ViewContext<Self>) -> View {
@@ -707,7 +711,7 @@ impl Ui {
         };
         let combo = ComboBox::new()
             .automation_name("Modo de HDR deste jogo")
-            .items_source(["Automático", "Sempre HDR", "Sempre SDR"])
+            .items_source(["O app decide", "Sempre HDR", "Sempre SDR"])
             .selected_index(selected)
             .min_width(160.0)
             .on_selection_changed(context.callback(move |i| Message::Choice(appid, i)));
@@ -749,7 +753,7 @@ impl Ui {
                 ("Atualizar RenoDX", Message::Setup(v.game.appid), "Troca o mod pela versão mais nova do projeto.")
             }
             None if v.plan.hdr() && !self.live.tray => (
-                "Ativar HDR automático",
+                "Ligar o HDR ao jogar",
                 Message::StartTray,
                 "Falta só isto: o app precisa ficar na bandeja para ligar o HDR.",
             ),

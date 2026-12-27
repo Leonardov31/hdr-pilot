@@ -2,7 +2,7 @@
 name = "hdr-pilot"
 version = "0.2.0"
 edition = "2024"
-description = "HDR automático para jogos da Steam no Windows"
+description = "Liga o HDR do Windows ao abrir jogos da Steam e desliga ao fechar"
 license = "GPL-3.0-only"
 publish = false
 

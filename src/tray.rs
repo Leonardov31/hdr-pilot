@@ -24,7 +24,7 @@ pub fn start() -> Result<()> {
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    anyhow::bail!("o HDR automático não iniciou")
+    anyhow::bail!("o app não conseguiu ficar na bandeja")
 }
 
 pub fn active() -> bool {

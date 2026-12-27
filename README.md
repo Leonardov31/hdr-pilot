@@ -1,6 +1,8 @@
 # HDR Pilot
 
-HDR automático para jogos da Steam no Windows. Dê play: o app liga o HDR se valer a pena para aquele jogo e devolve o Windows ao SDR quando você fecha.
+Dê play em um jogo da Steam: o app liga o HDR do Windows se valer a pena para aquele jogo e volta ao SDR quando você fecha.
+
+Não confunda com o HDR Automático (Auto HDR) do Windows, que simula HDR em jogos SDR. O HDR Pilot só liga e desliga o HDR do Windows.
 
 Quando você instala um jogo, ele avisa e mostra a situação: se tem HDR nativo, se esse HDR é bom, se existe RenoDX e se é seguro usar mods. Se der para melhorar, um botão faz toda a configuração. **Nada é instalado nem atualizado sem você clicar.**
 
