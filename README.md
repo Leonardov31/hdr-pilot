@@ -1,0 +1,66 @@
+# HDR Pilot
+
+HDR automático para jogos da Steam no Windows. Dê play: o app liga o HDR se valer a pena para aquele jogo e devolve o Windows ao SDR quando você fecha.
+
+## Como ele decide
+
+A primeira regra que servir vale:
+
+1. **Sua escolha** para o jogo, se você fixou uma.
+2. **HDR nativo bem avaliado** (⭐ no [HDR Gaming Database](https://github.com/KoKlusz/HDR-Gaming-Database)): liga o HDR.
+3. **RenoDX** na pasta do jogo: liga o HDR.
+4. **HDR nativo sem avaliação positiva**: liga o HDR e pergunta o que fazer nas próximas vezes.
+5. **Nada disso**: fica em SDR.
+
+Quando um jogo cairia nas regras 4 ou 5 e existe [RenoDX](https://github.com/clshortfuse/renodx) para ele, o app o instala antes, se passar em todas as travas.
+
+## Travas para instalar mods
+
+O app **só instala sozinho** quando o jogo não tem modo online nem anti-cheat, o nome bate exatamente com o da wiki do RenoDX, o mod é dado como funcional e sem instruções próprias, e o arquivo tem SHA-256 no release oficial. Fora disso, ele explica o motivo e espera o seu clique.
+
+Jogos com VAC, Easy Anti-Cheat ou BattlEye são sempre recusados. A detecção se baseia nos arquivos do jogo e nas informações da loja, então pode falhar: **não use mods em jogos online**.
+
+O app nunca sobrescreve arquivos existentes na pasta do jogo e nunca executa o instalador do ReShade; só extrai a DLL de dentro dele.
+
+## Uso
+
+Abra `hdr-pilot.exe`, clique em **Ativar** e marque **Iniciar com o Windows**.
+
+Alguns jogos só mostram a opção de HDR se ele já estiver ligado ao abrir. Para esses, cole nas opções de inicialização da Steam:
+
+```
+"C:\caminho\hdr-pilot.exe" --launch %command%
+```
+
+Pelo terminal: `hdr-pilot list`, `status`, `install <appid>`, `uninstall <appid>` e `help`.
+
+## Limites
+
+- Alguns jogos também precisam que você ative o HDR no menu deles.
+- O executável não é assinado, então o Windows pode exibir um alerta.
+- Só jogos da Steam.
+
+## Compilar
+
+Com [Rust](https://rustup.rs) e as ferramentas de C++ do Visual Studio Build Tools:
+
+```
+cargo build --release
+```
+
+## Privacidade
+
+Sem telemetria. O app acessa apenas a loja da Steam, o GitHub (incluindo GitHub Pages) e reshade.me. Configurações, cache e registro ficam em `%LOCALAPPDATA%\HdrPilot`.
+
+## Créditos
+
+Baseado em partes de:
+
+- [RHI](https://github.com/RankFTW/RHI), de RankFTW (GPL-3.0): leitura da wiki do RenoDX e do banco de HDR, detecção de anti-cheat, obtenção do ReShade.
+- [Smart HDR Manager](https://github.com/VantaCode420/SmartHdrManager), de VantaCode420 (MIT, texto em [NOTICE](NOTICE)): troca de HDR, leitura do `appinfo.vdf`, reconhecimento de add-ons.
+
+[RenoDX](https://github.com/clshortfuse/renodx) e [ReShade](https://reshade.me) são projetos independentes, baixados das fontes deles e não distribuídos aqui.
+
+## Licença
+
+[GPL-3.0](LICENSE)
