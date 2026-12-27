@@ -2,10 +2,12 @@
 
 use crate::decide::{self, Plan, Verdict};
 use crate::sources::Sources;
+use crate::steam::Game;
 use crate::store::{self, Choice, Config};
-use crate::{mods, session, steam, sys};
+use crate::{session, steam, sys, tray};
 use anyhow::Result;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
 use tauri_winrt_notification::Toast;
@@ -16,7 +18,7 @@ use winreg::RegKey;
 use winreg::enums::*;
 
 const APP_ID: &str = "HdrPilot";
-const RESCAN: Duration = Duration::from_secs(60);
+const RESCAN: Duration = Duration::from_secs(30);
 const REFRESH: Duration = Duration::from_secs(12 * 3600);
 
 enum Event {
@@ -38,7 +40,7 @@ impl Watcher {
             if steam::running_app().is_none() {
                 report("restaurar HDR", session::end());
             }
-            state.reload(false);
+            state.reload();
             loop {
                 match rx.recv_timeout(RESCAN) {
                     Ok(Event::Running(app)) => state.running(app),
@@ -120,7 +122,6 @@ struct State {
     verdicts: HashMap<u32, Plan>,
     names: HashMap<u32, String>,
     snapshot: Snapshot,
-    failed: HashSet<u32>,
     refreshed: Option<Instant>,
     playing: Option<u32>,
 }
@@ -134,13 +135,11 @@ impl State {
                 Ok(false) => store::log("jogo fechado: nada a restaurar"),
                 Err(e) => warn("Não consegui desligar o HDR", &e.to_string()),
             }
-            // Mods adiados porque havia um jogo aberto entram na próxima varredura.
-            self.snapshot = Snapshot::default();
             return;
         };
         // Algo mudou desde a última varredura (jogo novo, mod instalado pela janela).
         if snapshot() != self.snapshot {
-            self.reload(false);
+            self.reload();
         }
         // A janela pode ter mudado a escolha há instantes.
         let config: Config = store::load("config.json").unwrap_or_default();
@@ -173,15 +172,13 @@ impl State {
         let snapshot = snapshot();
         let stale = self.refreshed.is_none_or(|t| t.elapsed() > REFRESH);
         if stale || snapshot != self.snapshot {
-            self.reload(stale);
+            self.reload();
         }
     }
 
-    fn reload(&mut self, update_mods: bool) {
-        if update_mods || self.refreshed.is_none() {
-            self.refreshed = Some(Instant::now());
-            self.failed.clear();
-        }
+    fn reload(&mut self) {
+        // Antes de avaliar: o que mudar durante a leitura entra na próxima varredura.
+        self.snapshot = snapshot();
         let result = (|| -> Result<()> {
             let config: Config = store::load("config.json")?;
             let sources = Sources::load(false);
@@ -190,59 +187,85 @@ impl State {
                 store::log(w);
             }
             for v in &verdicts {
-                if update_mods && v.ours {
-                    match mods::update(v.game.appid, &sources.assets) {
-                        Ok(true) => store::log(&format!("{}: RenoDX atualizado", v.game.name)),
-                        Ok(false) => {}
-                        Err(e) => store::log(&format!("{}: atualização falhou: {e:#}", v.game.name)),
-                    }
-                }
-                let plan = if self.auto_install(v, &config, &sources) { Plan::RenoDx } else { v.plan };
                 self.names.insert(v.game.appid, v.game.name.clone());
-                self.verdicts.insert(v.game.appid, plan);
+                self.verdicts.insert(v.game.appid, v.plan);
             }
-            Ok(())
+            self.refreshed = Some(Instant::now());
+            self.announce(&config, &verdicts)
         })();
         report("atualizar biblioteca", result.map(|_| false));
-        // Depois das instalações, que também mudam o que observamos.
-        self.snapshot = snapshot();
     }
 
-    fn auto_install(&mut self, v: &Verdict, config: &Config, sources: &Sources) -> bool {
-        let (true, Some(exe), Some(entry)) = (decide::should_auto_install(v, config), &v.exe, &v.entry) else {
-            return false;
-        };
-        // Não insiste a cada varredura num jogo que já falhou.
-        if self.playing.is_some() || self.failed.contains(&v.game.appid) {
-            return false;
+    /// Avisa dos jogos que a Steam terminou de instalar.
+    fn announce(&self, config: &Config, verdicts: &[Verdict]) -> Result<()> {
+        // Com um jogo aberto, o aviso espera ele fechar.
+        if self.playing.is_some() {
+            return Ok(());
         }
-        match mods::install(v.game.appid, exe, entry, &sources.assets) {
-            Ok(()) => {
-                store::log(&format!("{}: RenoDX instalado", v.game.name));
-                notify(
-                    &format!("{} está pronto em HDR", v.game.name),
-                    "RenoDX instalado. Para desfazer, abra o HDR Pilot.",
-                );
-                true
-            }
-            Err(e) => {
-                self.failed.insert(v.game.appid);
-                store::log(&format!("{}: instalação falhou: {e:#}", v.game.name));
-                warn(&format!("{}: RenoDX não instalado", v.game.name), &e.to_string());
-                false
-            }
+        let games: Vec<&Game> = verdicts.iter().map(|v| &v.game).collect();
+        let before: Option<Known> = store::load("known.json")?;
+        let (now, new) = newcomers(before.as_ref(), &games);
+        if before.as_ref() != Some(&now) {
+            store::save("known.json", &now)?;
         }
+        let new: Vec<&Verdict> = verdicts.iter().filter(|v| new.contains(&v.game.appid)).collect();
+        for v in &new {
+            store::log(&format!("{}: jogo novo detectado", v.game.name));
+        }
+        match new.as_slice() {
+            _ if !config.notify_new => {}
+            [] => {}
+            [v] => announce_game(v),
+            // Uma biblioteca inteira conectada de uma vez vira um aviso só.
+            many => show(
+                Toast::new(APP_ID)
+                    .title(&format!("Detectamos {} jogos novos", many.len()))
+                    .text1("Veja a situação de cada um quanto ao HDR.")
+                    .add_button("Ver jogos", "abrir")
+                    .on_activated(|_| {
+                        tray::open_window(None);
+                        Ok(())
+                    }),
+            ),
+        }
+        Ok(())
     }
 }
 
+/// Jogos já vistos e a pasta de cada um.
+type Known = BTreeMap<u32, PathBuf>;
+
+/// Devolve os jogos conhecidos agora e quais deles são novidade.
+fn newcomers(before: Option<&Known>, games: &[&Game]) -> (Known, Vec<u32>) {
+    let mut known = before.cloned().unwrap_or_default();
+    // Um jogo desinstalado pode voltar como novo, mas um disco desconectado não conta como desinstalar.
+    known.retain(|id, dir| {
+        games.iter().any(|g| g.appid == *id)
+            || dir
+                .parent()
+                .and_then(|common| common.parent())
+                .is_none_or(|apps| !apps.exists() || apps.join(format!("appmanifest_{id}.acf")).exists())
+    });
+    let mut new = Vec::new();
+    for g in games.iter().filter(|g| g.ready) {
+        if known.insert(g.appid, g.dir.clone()).is_none() {
+            new.push(g.appid);
+        }
+    }
+    // Na primeira vez, a biblioteca toda seria "nova".
+    if before.is_none() {
+        new.clear();
+    }
+    (known, new)
+}
 /// O que, ao mudar, exige reavaliar a biblioteca.
-#[derive(Default, PartialEq)]
-struct Snapshot {
+#[derive(Clone, Default, PartialEq)]
+pub struct Snapshot {
     games: Vec<(u32, bool)>,
     files: [Option<SystemTime>; 2],
 }
 
-fn snapshot() -> Snapshot {
+pub fn snapshot() -> Snapshot {
     let modified = |f| store::data_dir().join(f).metadata().and_then(|m| m.modified()).ok();
     Snapshot {
         games: steam::installed_games().map(|g| g.iter().map(|g| (g.appid, g.ready)).collect()).unwrap_or_default(),
@@ -262,13 +285,51 @@ fn register_app_id() {
     let path = format!(r"Software\Classes\AppUserModelId\{APP_ID}");
     if let Ok((key, _)) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(path) {
         let _ = key.set_value("DisplayName", &"HDR Pilot");
+        if let Some(icon) = extracted("icon.png", include_bytes!(concat!(env!("OUT_DIR"), "/icon.png"))) {
+            let _ = key.set_value("IconUri", &icon.as_os_str());
+        }
+    }
+}
+
+/// Ícone em arquivo, porque o Windows não aceita os bytes direto.
+fn extracted(name: &str, data: &[u8]) -> Option<PathBuf> {
+    let path = store::data_dir().join(name);
+    if std::fs::read(&path).is_ok_and(|old| old == data) {
+        return Some(path);
+    }
+    store::write_atomic(&path, data).ok().map(|_| path)
+}
+
+pub fn icon_file() -> Option<PathBuf> {
+    extracted("icon.ico", include_bytes!(concat!(env!("OUT_DIR"), "/icon.ico")))
+}
+
+fn show(toast: Toast) {
+    if let Err(e) = toast.show() {
+        store::log(&format!("notificação falhou: {e}"));
     }
 }
 
 fn notify(title: &str, text: &str) {
-    if let Err(e) = Toast::new(APP_ID).title(title).text1(text).show() {
-        store::log(&format!("notificação falhou: {e}"));
+    show(Toast::new(APP_ID).title(title).text1(text));
+}
+
+fn announce_game(v: &Verdict) {
+    let id = v.game.appid;
+    let button = if v.setup.is_some() { "Ver e configurar" } else { "Ver status" };
+    let mut toast = Toast::new(APP_ID)
+        .title("Detectamos um jogo novo")
+        .text1(&v.game.name)
+        .text2(v.summary())
+        .add_button(button, "abrir")
+        .on_activated(move |_| {
+            tray::open_window(Some(id));
+            Ok(())
+        });
+    if let Some(cover) = steam::cover(id) {
+        toast = toast.hero(&cover, "");
     }
+    show(toast);
 }
 
 fn warn(title: &str, text: &str) {
@@ -295,7 +356,33 @@ fn ask(appid: u32, name: &str) {
             }
             Ok(())
         });
-    if let Err(e) = toast.show() {
-        store::log(&format!("notificação falhou: {e}"));
+    show(toast);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn avisa_so_de_jogo_novo_e_pronto() {
+        let apps = std::env::temp_dir().join(format!("hdr-pilot-novos-{}", std::process::id()));
+        std::fs::create_dir_all(&apps).unwrap();
+        let game = |appid, ready| Game { appid, name: String::new(), dir: apps.join("common").join("x"), ready };
+        let (a, baixando, b) = (game(1, true), game(2, false), game(2, true));
+
+        let (known, new) = newcomers(None, &[&a, &baixando]);
+        assert!(new.is_empty(), "a biblioteca existente não é novidade");
+        let (known, new) = newcomers(Some(&known), &[&a, &baixando]);
+        assert!(new.is_empty(), "ainda baixando");
+        let (known, new) = newcomers(Some(&known), &[&a, &b]);
+        assert_eq!(new, [2]);
+        let (known, new) = newcomers(Some(&known), &[&a, &baixando]);
+        assert!(new.is_empty() && known.len() == 2, "uma atualização não faz o jogo ser novo");
+        let (known, _) = newcomers(Some(&known), &[&a]);
+        assert_eq!(known.len(), 1, "desinstalado");
+        assert_eq!(newcomers(Some(&known), &[&a, &b]).1, [2], "reinstalado");
+
+        std::fs::remove_dir_all(&apps).unwrap();
+        assert_eq!(newcomers(Some(&known), &[]).0.len(), 1, "disco desconectado");
     }
 }

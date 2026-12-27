@@ -17,14 +17,15 @@ pub enum Choice {
 pub struct Config {
     /// Escolhas fixadas pelo usuário, por AppID.
     pub choices: BTreeMap<u32, Choice>,
-    /// Jogos em que o usuário removeu o mod: não reinstalar.
+    /// Jogos em que o usuário removeu o mod: não sugerir de novo.
     pub no_mod: BTreeSet<u32>,
-    pub auto_install: bool,
+    /// Avisar quando a Steam terminar de instalar um jogo.
+    pub notify_new: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { choices: BTreeMap::new(), no_mod: BTreeSet::new(), auto_install: true }
+        Self { choices: BTreeMap::new(), no_mod: BTreeSet::new(), notify_new: true }
     }
 }
 
@@ -73,6 +74,20 @@ pub fn edit_config(change: impl FnOnce(&mut Config)) -> Result<()> {
     let mut config: Config = load("config.json")?;
     change(&mut config);
     save("config.json", &config)
+}
+
+/// Últimos registros, do mais novo para o mais antigo: (data e hora, texto).
+pub fn recent_log(max: usize) -> Vec<(String, String)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut data = Vec::new();
+    if let Ok(mut f) = std::fs::File::open(data_dir().join("hdr-pilot.log")) {
+        let start = f.metadata().map_or(0, |m| m.len().saturating_sub(32 * 1024));
+        let _ = f.seek(SeekFrom::Start(start)).and_then(|_| f.read_to_end(&mut data));
+    }
+    let text = String::from_utf8_lossy(&data);
+    let line = |l: &str| Some((l.get(..19)?.to_string(), l.get(20..)?.to_string()));
+    // Linhas de continuação de um erro não começam com a data.
+    text.lines().rev().filter(|l| l.starts_with("20")).filter_map(line).take(max).collect()
 }
 
 pub fn log(message: &str) {

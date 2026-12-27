@@ -18,10 +18,14 @@ pub fn wide(s: &str) -> Vec<u16> {
 pub struct Lock(HANDLE);
 
 impl Lock {
-    fn open(name: &str, wait_ms: u32) -> Option<Self> {
-        // Inclui a pasta de dados: uma instância de teste não disputa com a real.
+    /// Inclui a pasta de dados: uma instância de teste não disputa com a real.
+    fn full_name(name: &str) -> Vec<u16> {
         let scope = crate::sources::normalize(&crate::store::data_dir().to_string_lossy());
-        let name = wide(&format!("Local\\HdrPilot-{name}-{scope}"));
+        wide(&format!("Local\\HdrPilot-{name}-{scope}"))
+    }
+
+    fn open(name: &str, wait_ms: u32) -> Option<Self> {
+        let name = Self::full_name(name);
         // SAFETY: nome terminado em zero; o handle é fechado no Drop.
         unsafe {
             let h = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
@@ -47,6 +51,16 @@ impl Lock {
 
     pub fn try_acquire(name: &str) -> Option<Self> {
         Self::open(name, 0)
+    }
+
+    /// Alguém tem esta trava? Só olha, sem tomá-la nem por um instante.
+    pub fn exists(name: &str) -> bool {
+        let name = Self::full_name(name);
+        // SAFETY: nome terminado em zero; o handle aberto é fechado em seguida.
+        unsafe {
+            let h = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr());
+            !h.is_null() && CloseHandle(h) != 0
+        }
     }
 }
 

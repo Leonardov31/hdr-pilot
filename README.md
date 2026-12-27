@@ -2,6 +2,8 @@
 
 HDR automático para jogos da Steam no Windows. Dê play: o app liga o HDR se valer a pena para aquele jogo e devolve o Windows ao SDR quando você fecha.
 
+Quando você instala um jogo, ele avisa e mostra a situação: se tem HDR nativo, se esse HDR é bom, se existe RenoDX e se é seguro usar mods. Se der para melhorar, um botão faz toda a configuração. **Nada é instalado nem atualizado sem você clicar.**
+
 ## Como ele decide
 
 A primeira regra que servir vale:
@@ -12,11 +14,11 @@ A primeira regra que servir vale:
 4. **HDR nativo sem avaliação positiva**: liga o HDR e pergunta o que fazer nas próximas vezes.
 5. **Nada disso**: fica em SDR.
 
-Quando um jogo cairia nas regras 4 ou 5 e existe [RenoDX](https://github.com/clshortfuse/renodx) para ele, o app o instala antes, se passar em todas as travas.
+Quando um jogo cai nas regras 4 ou 5 e existe [RenoDX](https://github.com/clshortfuse/renodx) para ele, a tela do jogo oferece **Configurar HDR**.
 
 ## Travas para instalar mods
 
-O app **só instala sozinho** quando o jogo não tem modo online nem anti-cheat, o nome bate exatamente com o da wiki do RenoDX, o mod é dado como funcional e sem instruções próprias, e o arquivo tem SHA-256 no release oficial. Fora disso, ele explica o motivo e espera o seu clique.
+O app pede uma confirmação extra, com o motivo, quando o jogo tem modo online, o nome não bate exatamente com o da wiki do RenoDX, o mod está em desenvolvimento ou tem instruções próprias, ou o arquivo não tem SHA-256 no release oficial.
 
 Jogos com VAC, Easy Anti-Cheat ou BattlEye são sempre recusados. A detecção se baseia nos arquivos do jogo e nas informações da loja, então pode falhar: **não use mods em jogos online**.
 
@@ -24,7 +26,9 @@ O app nunca sobrescreve arquivos existentes na pasta do jogo e nunca executa o i
 
 ## Uso
 
-Abra `hdr-pilot.exe`, clique em **Ativar** e marque **Iniciar com o Windows**.
+Precisa do Windows 11 e do [Windows App Runtime 2.x](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads) (x64), que muitos PCs já têm. Se faltar, o app avisa ao abrir.
+
+Abra `hdr-pilot.exe`, clique em **Ativar** e, em Configurações, ligue **Iniciar com o Windows**. O aviso de jogo novo só chega com o app na bandeja.
 
 Alguns jogos só mostram a opção de HDR se ele já estiver ligado ao abrir. Para esses, cole nas opções de inicialização da Steam:
 
@@ -32,13 +36,14 @@ Alguns jogos só mostram a opção de HDR se ele já estiver ligado ao abrir. Pa
 "C:\caminho\hdr-pilot.exe" --launch %command%
 ```
 
-Pelo terminal: `hdr-pilot list`, `status`, `install <appid>`, `uninstall <appid>` e `help`.
+Pelo terminal: `hdr-pilot list`, `game <appid>`, `status`, `install <appid>`, `uninstall <appid>` e `help`.
 
 ## Limites
 
 - Alguns jogos também precisam que você ative o HDR no menu deles.
 - O executável não é assinado, então o Windows pode exibir um alerta.
 - Só jogos da Steam.
+- A janela usa o [windows-reactor](https://github.com/microsoft/windows-rs), da Microsoft, ainda em prévia.
 
 ## Compilar
 

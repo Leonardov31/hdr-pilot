@@ -2,6 +2,7 @@
 
 mod decide;
 mod hdr;
+mod icon;
 mod mods;
 mod session;
 mod sources;
@@ -19,6 +20,7 @@ use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 const HELP: &str = "HDR Pilot: HDR automático para jogos da Steam
 
   hdr-pilot                    abre a janela
+  hdr-pilot game <appid>       abre a janela em um jogo
   hdr-pilot tray               fica na bandeja e cuida do HDR
   hdr-pilot list               mostra os jogos e o que será feito em cada um
   hdr-pilot status             mostra os monitores
@@ -43,7 +45,8 @@ fn run() -> Result<()> {
     let word = |i: usize| args.get(i).and_then(|a| a.to_str()).unwrap_or("");
     let appid = || word(1).parse::<u32>().context("informe o AppID do jogo (veja `hdr-pilot list`)");
     match word(0) {
-        "" => ui::run(),
+        "" => ui::run(None),
+        "game" => ui::run(Some(appid()?)),
         "tray" => tray::run(),
         "list" => list(),
         "status" => {
@@ -67,11 +70,7 @@ fn run() -> Result<()> {
         }
         "install" => install(appid()?),
         "uninstall" => {
-            let id = appid()?;
-            let kept = mods::uninstall(id)?;
-            store::edit_config(|c| {
-                c.no_mod.insert(id);
-            })?;
+            let kept = uninstall(appid()?)?;
             println!("removido");
             if !kept.is_empty() {
                 println!("mantidos porque foram alterados: {}", kept.join(", "));
@@ -94,12 +93,12 @@ fn list() -> Result<()> {
         eprintln!("aviso: {w}");
     }
     for v in verdicts {
-        println!("{:>8}  {}\n          {}", v.game.appid, v.game.name, v.plan.label());
+        println!("{:>8}  {}\n          {}", v.game.appid, v.game.name, v.summary());
         match &v.mod_state {
             ModState::None => {}
             ModState::Installed => println!("          RenoDX instalado"),
-            ModState::Auto => println!("          RenoDX disponível: instalação automática"),
-            ModState::Manual(why) => println!("          RenoDX disponível: {why}"),
+            ModState::Available => println!("          RenoDX disponível"),
+            ModState::Risky(why) => println!("          RenoDX disponível: {why}"),
             ModState::Blocked(why) => println!("          RenoDX indisponível: {why}"),
         }
     }
@@ -119,16 +118,30 @@ fn install(appid: u32) -> Result<()> {
 /// Instalação pedida pelo usuário. As travas de `Blocked` continuam valendo.
 pub fn install_verdict(v: &decide::Verdict, sources: &sources::Sources) -> Result<()> {
     match &v.mod_state {
-        ModState::Auto | ModState::Manual(_) => {}
+        ModState::Available | ModState::Risky(_) => {}
         ModState::Blocked(why) => bail!("não instalado: {why}"),
         ModState::Installed => bail!("o RenoDX já está instalado"),
         ModState::None => bail!("não há RenoDX para este jogo"),
     }
     let (exe, entry) = (v.exe.as_ref().context("exe não encontrado")?, v.entry.as_ref().context("mod não encontrado")?);
     mods::install(v.game.appid, exe, entry, &sources.assets)?;
+    store::log(&format!("{}: RenoDX instalado", v.game.name));
     store::edit_config(|c| {
         c.no_mod.remove(&v.game.appid);
+        // Quem instala o mod quer HDR.
+        if c.choices.get(&v.game.appid) == Some(&store::Choice::Sdr) {
+            c.choices.remove(&v.game.appid);
+        }
     })
+}
+
+/// Remove o mod e deixa de sugeri-lo. Devolve os arquivos mantidos por terem sido alterados.
+pub fn uninstall(appid: u32) -> Result<Vec<String>> {
+    let kept = mods::uninstall(appid)?;
+    store::edit_config(|c| {
+        c.no_mod.insert(appid);
+    })?;
+    Ok(kept)
 }
 
 /// Para jogos que só checam o HDR ao abrir.
@@ -140,7 +153,7 @@ fn launch(cmd: &[std::ffi::OsString]) -> Result<()> {
     }
     let status = std::process::Command::new(program).args(&cmd[1..]).status();
     // Com a bandeja ativa, ela restaura quando a Steam disser que o jogo fechou.
-    if sys::Lock::try_acquire("tray").is_some() {
+    if !tray::active() {
         session::end()?;
     }
     std::process::exit(status.context("não consegui abrir o jogo")?.code().unwrap_or(0))

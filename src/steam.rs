@@ -31,7 +31,7 @@ pub fn registry_path() -> String {
 }
 
 pub fn root() -> Result<PathBuf> {
-    let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(STEAM_KEY).context("Steam não encontrada")?;
+    let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(registry_path()).context("Steam não encontrada")?;
     let path: String = key.get_value("SteamPath").context("Steam sem SteamPath no registro")?;
     Ok(PathBuf::from(path.replace('/', "\\")))
 }
@@ -40,6 +40,14 @@ pub fn root() -> Result<PathBuf> {
 pub fn running_app() -> Option<u32> {
     let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(registry_path()).ok()?;
     key.get_value::<u32, _>("RunningAppID").ok().filter(|id| *id != 0)
+}
+
+/// Imagem horizontal do jogo que a Steam já guardou no disco.
+pub fn cover(appid: u32) -> Option<PathBuf> {
+    let base = root().ok()?.join(r"appcache\librarycache").join(appid.to_string());
+    let mut dirs = vec![base.clone()];
+    dirs.extend(std::fs::read_dir(base).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
+    ["library_header.jpg", "header.jpg"].iter().find_map(|name| dirs.iter().map(|d| d.join(name)).find(|p| p.exists()))
 }
 
 // ---------- VDF em texto ----------

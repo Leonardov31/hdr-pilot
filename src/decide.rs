@@ -1,7 +1,7 @@
 //! Decide como cada jogo deve rodar.
 
-use crate::mods;
-use crate::sources::{self, Mod, Sources, StoreInfo};
+use crate::mods::{self, Installed};
+use crate::sources::{self, Mod, Review, Sources, StoreInfo};
 use crate::steam::{self, Game};
 use crate::store::{Choice, Config};
 use std::collections::HashMap;
@@ -41,10 +41,10 @@ impl Plan {
 pub enum ModState {
     None,
     Installed,
-    /// Passa em todas as travas: pode ser instalado sem perguntar.
-    Auto,
-    /// Dá para instalar, mas o usuário precisa clicar. O texto diz por quê.
-    Manual(String),
+    /// Passa em todas as travas.
+    Available,
+    /// Dá para instalar, mas pede confirmação. O texto diz por quê.
+    Risky(String),
     /// Não instalamos. O texto diz por quê.
     Blocked(String),
 }
@@ -71,7 +71,6 @@ pub struct ModFacts<'a> {
     pub store: Option<&'a StoreInfo>,
     pub exe_found: bool,
     pub ready: bool,
-    pub removed_by_user: bool,
 }
 
 pub fn mod_state(f: &ModFacts) -> ModState {
@@ -94,9 +93,7 @@ pub fn mod_state(f: &ModFacts) -> ModState {
     if !f.exe_found {
         return ModState::Blocked("não encontrei o executável do jogo".into());
     }
-    let why = if f.removed_by_user {
-        "você removeu este mod antes"
-    } else if f.store.is_none() {
+    let why = if f.store.is_none() {
         "não consegui confirmar se o jogo é online"
     } else if f.store.is_some_and(|s| s.online) {
         "o jogo tem modo online; mods podem causar banimento"
@@ -109,9 +106,28 @@ pub fn mod_state(f: &ModFacts) -> ModState {
     } else if !f.verified {
         "o arquivo é de um repositório sem verificação por hash"
     } else {
-        return ModState::Auto;
+        return ModState::Available;
     };
-    ModState::Manual(why.into())
+    ModState::Risky(why.into())
+}
+
+/// O que o botão único da tela do jogo faz.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setup {
+    Install,
+    Update,
+}
+
+/// Só sugere o RenoDX quando ele melhora o que o jogo já tem.
+pub fn setup(plan: Plan, state: &ModState, declined: bool, update: bool) -> Option<Setup> {
+    let available = matches!(state, ModState::Available | ModState::Risky(_));
+    if update && *state == ModState::Installed {
+        Some(Setup::Update)
+    } else if available && !declined && matches!(plan, Plan::UnratedNative | Plan::Sdr) {
+        Some(Setup::Install)
+    } else {
+        None
+    }
 }
 
 pub struct Verdict {
@@ -120,10 +136,34 @@ pub struct Verdict {
     pub mod_state: ModState,
     pub entry: Option<Mod>,
     pub exe: Option<PathBuf>,
-    /// Análise no HDR Gaming Database.
-    pub review: Option<String>,
+    /// Análise no HDR Gaming Database e se o nome bate exatamente.
+    pub review: Option<(Review, bool)>,
+    /// `None` quando a loja não respondeu.
+    pub store: Option<StoreInfo>,
+    pub anti_cheat: Option<&'static str>,
     /// Instalado por nós, então dá para remover.
-    pub ours: bool,
+    pub record: Option<Installed>,
+    pub setup: Option<Setup>,
+}
+
+impl Verdict {
+    /// Situação do jogo em uma frase.
+    pub fn summary(&self) -> &'static str {
+        if !self.game.ready {
+            return "A Steam ainda está baixando ou atualizando este jogo.";
+        }
+        match (self.plan, self.setup) {
+            (_, Some(Setup::Update)) => "O RenoDX está instalado e tem uma versão nova.",
+            (Plan::Sdr, Some(Setup::Install)) => "Não tem HDR nativo, mas dá para adicionar com o RenoDX.",
+            (_, Some(Setup::Install)) => "Tem HDR nativo sem boa avaliação. O RenoDX pode melhorar.",
+            (Plan::Chosen(Choice::Hdr), _) => "O HDR liga sempre, por escolha sua.",
+            (Plan::Chosen(Choice::Sdr), _) => "Fica em SDR, por escolha sua.",
+            (Plan::GoodNative, _) => "O HDR nativo é bem avaliado. Não precisa instalar nada.",
+            (Plan::RenoDx, _) => "O RenoDX está instalado. O HDR liga quando você abrir o jogo.",
+            (Plan::UnratedNative, _) => "Tem HDR nativo, mas ainda sem boa avaliação.",
+            (Plan::Sdr, _) => "Não achei HDR para este jogo. Ele fica em SDR.",
+        }
+    }
 }
 
 /// Avalia toda a biblioteca. Devolve também avisos para mostrar ao usuário.
@@ -152,45 +192,47 @@ pub fn evaluate(config: &Config, sources: &Sources, force: bool) -> anyhow::Resu
             let review = sources::lookup(&sources.reviews, &game.name);
             let installed = exe.as_deref().and_then(|e| e.parent()).is_some_and(mods::has_renodx);
             let anti_cheat = mods::anti_cheat(&game.dir, exe.as_deref());
+            let verified = entry.is_some_and(|(m, _)| {
+                [&m.url64, &m.url32]
+                    .iter()
+                    .filter_map(|u| u.as_deref())
+                    .all(|u| mods::verified(u, &sources.assets).is_some())
+            });
             let mod_state = mod_state(&ModFacts {
                 entry,
                 installed,
-                verified: entry.is_some_and(|(m, _)| {
-                    [&m.url64, &m.url32]
-                        .iter()
-                        .filter_map(|u| u.as_deref())
-                        .all(|u| mods::verified(u, &sources.assets).is_some())
-                }),
+                verified,
                 anti_cheat,
                 store: store.as_ref(),
                 exe_found: exe.is_some(),
                 ready: game.ready,
-                removed_by_user: config.no_mod.contains(&game.appid),
             });
+            let record = registry.get(&game.appid).cloned();
             // Uma avaliação só vale como "boa" quando o nome bate exatamente.
             let good = review.is_some_and(|(r, exact)| r.good && exact);
+            let plan = plan(
+                config.choices.get(&game.appid).copied(),
+                good,
+                installed,
+                store.as_ref().is_some_and(|s| s.hdr) || review.is_some_and(|(_, exact)| exact),
+            );
+            // Um fork pode usar o mesmo nome de arquivo: só o oficial tem atualização conhecida.
+            let update = verified && record.as_ref().is_some_and(|r| mods::outdated(r, &sources.assets));
             Verdict {
-                plan: plan(
-                    config.choices.get(&game.appid).copied(),
-                    good,
-                    installed,
-                    store.as_ref().is_some_and(|s| s.hdr) || review.is_some_and(|(_, exact)| exact),
-                ),
+                setup: setup(plan, &mod_state, config.no_mod.contains(&game.appid), update),
+                plan,
                 mod_state,
                 entry: entry.map(|(m, _)| m.clone()),
-                review: review.map(|(r, _)| r.url.clone()),
-                ours: registry.contains_key(&game.appid),
+                review: review.map(|(r, exact)| (r.clone(), exact)),
+                store,
+                anti_cheat,
+                record,
                 exe,
                 game,
             }
         })
         .collect();
     Ok((verdicts, warnings))
-}
-
-/// Instala sozinho apenas quando o RenoDX é mesmo o melhor caminho.
-pub fn should_auto_install(v: &Verdict, config: &Config) -> bool {
-    config.auto_install && v.mod_state == ModState::Auto && matches!(v.plan, Plan::UnratedNative | Plan::Sdr)
 }
 
 #[cfg(test)]
@@ -208,6 +250,20 @@ mod tests {
     }
 
     #[test]
+    fn botao_so_aparece_quando_ajuda() {
+        let ok = ModState::Available;
+        let risky = ModState::Risky("online".into());
+        assert_eq!(setup(Plan::Sdr, &ok, false, false), Some(Setup::Install));
+        assert_eq!(setup(Plan::UnratedNative, &risky, false, false), Some(Setup::Install));
+        assert_eq!(setup(Plan::GoodNative, &ok, false, false), None, "o nativo já é bom");
+        assert_eq!(setup(Plan::Chosen(Choice::Sdr), &ok, false, false), None, "respeita a escolha");
+        assert_eq!(setup(Plan::Sdr, &ok, true, false), None, "o usuário removeu o mod");
+        assert_eq!(setup(Plan::Sdr, &ModState::Blocked("VAC".into()), false, false), None);
+        assert_eq!(setup(Plan::RenoDx, &ModState::Installed, false, true), Some(Setup::Update));
+        assert_eq!(setup(Plan::RenoDx, &ModState::Installed, false, false), None);
+    }
+
+    #[test]
     fn travas_do_mod() {
         let m = Mod { name: "X".into(), working: true, note: None, url64: Some("u".into()), url32: None, page: None };
         let solo = StoreInfo { hdr: true, online: false, vac: false };
@@ -219,12 +275,11 @@ mod tests {
             store: Some(&solo),
             exe_found: true,
             ready: true,
-            removed_by_user: false,
         };
-        assert_eq!(mod_state(&base()), ModState::Auto);
+        assert_eq!(mod_state(&base()), ModState::Available);
 
         let blocked = |f: ModFacts| assert!(matches!(mod_state(&f), ModState::Blocked(_)));
-        let manual = |f: ModFacts| assert!(matches!(mod_state(&f), ModState::Manual(_)));
+        let manual = |f: ModFacts| assert!(matches!(mod_state(&f), ModState::Risky(_)));
         let vac = StoreInfo { hdr: false, online: true, vac: true };
         let online = StoreInfo { hdr: false, online: true, vac: false };
         blocked(ModFacts { store: Some(&vac), ..base() });
@@ -235,7 +290,6 @@ mod tests {
         manual(ModFacts { store: None, ..base() });
         manual(ModFacts { entry: Some((&m, false)), ..base() });
         manual(ModFacts { verified: false, ..base() });
-        manual(ModFacts { removed_by_user: true, ..base() });
 
         let wip = Mod { working: false, ..m.clone() };
         let noted = Mod { note: Some("leia".into()), ..m.clone() };

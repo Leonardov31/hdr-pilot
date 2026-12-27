@@ -281,7 +281,15 @@ pub fn uninstall(appid: u32) -> Result<Vec<String>> {
     Ok(kept)
 }
 
-/// Troca o add-on quando o release oficial publica outro. Devolve se houve atualização.
+/// O release oficial tem outra versão do add-on que instalamos?
+pub fn outdated(record: &Installed, assets: &std::collections::HashMap<String, Asset>) -> bool {
+    match (assets.get(&record.addon), record.files.get(&record.addon)) {
+        (Some(asset), Some(current)) => asset.sha256 != *current,
+        _ => false,
+    }
+}
+
+/// Troca o add-on pelo do release oficial. Devolve se houve atualização.
 pub fn update(appid: u32, assets: &std::collections::HashMap<String, Asset>) -> Result<bool> {
     let _lock = crate::sys::Lock::acquire("mods")?;
     let mut reg = registry()?;
