@@ -151,7 +151,11 @@ impl State {
         let name = self.names.get(&id).cloned().unwrap_or_else(|| format!("App {id}"));
         store::log(&format!("{name}: {}", plan.label()));
         // Trocar direto de um jogo HDR para um SDR também precisa restaurar.
+        let start = Instant::now();
         let result = if plan.hdr() { session::begin() } else { session::end() };
+        if matches!(result, Ok(true)) {
+            store::log(&format!("HDR trocado em {} ms", start.elapsed().as_millis()));
+        }
         if let Err(e) = result {
             warn(&format!("{name}: não consegui trocar o HDR"), &e.to_string());
         } else if plan == Plan::UnratedNative {

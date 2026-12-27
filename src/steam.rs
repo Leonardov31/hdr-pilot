@@ -11,6 +11,8 @@ use winreg::enums::*;
 
 const STEAM_KEY: &str = r"Software\Valve\Steam";
 const FULLY_INSTALLED: u32 = 4;
+/// Somado ao estado enquanto o jogo está aberto.
+const APP_RUNNING: u32 = 64;
 /// Steamworks Common Redistributables: aparece como app, mas não é jogo.
 const REDIST: u32 = 228980;
 
@@ -128,7 +130,7 @@ pub fn parse_manifest(src: &str, steamapps: &Path) -> Option<Game> {
         appid,
         name: state.text("name").to_string(),
         dir: steamapps.join("common").join(installdir),
-        ready: state.text("StateFlags").parse::<u32>().is_ok_and(|f| f == FULLY_INSTALLED),
+        ready: state.text("StateFlags").parse::<u32>().is_ok_and(|f| f & !APP_RUNNING == FULLY_INSTALLED),
     })
 }
 
@@ -350,7 +352,9 @@ mod tests {
         let g = parse_manifest(text, Path::new(r"D:\Steam\steamapps")).unwrap();
         assert_eq!((g.appid, g.ready), (2909400, false));
         assert_eq!(g.dir, Path::new(r"D:\Steam\steamapps\common\FF7R"));
-        assert!(parse_manifest(&text.replace("1026", "4"), Path::new("x")).unwrap().ready);
+        let ready = |flags| parse_manifest(&text.replace("1026", flags), Path::new("x")).unwrap().ready;
+        assert!(ready("4") && ready("68"), "instalado, parado ou em execução");
+        assert!(!ready("6"), "atualização pendente");
     }
 
     #[test]
