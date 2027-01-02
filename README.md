@@ -30,7 +30,7 @@ O app nunca sobrescreve arquivos existentes na pasta do jogo e nunca executa o i
 
 Precisa do Windows 11 e do [Windows App Runtime 2.x](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads) (x64), que muitos PCs já têm. Se faltar, o app avisa ao abrir.
 
-Abra `hdr-pilot.exe`, clique em **Ativar** e, em Configurações, ligue **Iniciar com o Windows**. O aviso de jogo novo só chega com o app na bandeja.
+Baixe o [`hdr-pilot.exe`](https://github.com/Leonardov31/hdr-pilot/releases/latest/download/hdr-pilot.exe) da versão mais recente, abra, clique em **Ativar** e, em Configurações, ligue **Iniciar com o Windows**. O aviso de jogo novo só chega com o app na bandeja.
 
 Alguns jogos só mostram a opção de HDR se ele já estiver ligado ao abrir. Para esses, cole nas opções de inicialização da Steam:
 
